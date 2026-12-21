@@ -1,0 +1,29 @@
+name: Sync True NSE Prices
+
+on:
+  schedule:
+    - cron: "30 13 * * 1-5" # 4:30 PM EAT (Mon-Fri after NSE close)
+  workflow_dispatch: # Allows manual 1-click run from GitHub Actions tab
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright httpx python-dotenv
+          playwright install chromium
+
+      - name: Sync live NSE prices to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: python backend/browser_sync.py
