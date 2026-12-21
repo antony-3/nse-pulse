@@ -25,6 +25,11 @@ def main():
     rows = httpx.get(f"{SB_URL}/rest/v1/companies?select=id,ticker", headers=HEADERS).json()
     id_map = {r["ticker"].upper(): r["id"] for r in rows if isinstance(r, dict)}
 
+    sources = [
+        "https://" + "live.mystocks.co.ke/m/pricelist",
+        "https://" + "https://africanfinancials.com",
+    ]
+
     extracted = []
     with sync_playwright() as p:
         launch_args = {"headless": True}
@@ -36,24 +41,38 @@ def main():
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
         page = context.new_page()
-        page.goto("https://" + "live.mystocks.co.ke/m/pricelist", wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_selector("table tr", timeout=15000)
+        # Block heavy images/fonts/ads so the HTML table loads in <2 seconds
+        page.route("**/*.{png,jpg,jpeg,gif,webp,css,woff,woff2}", lambda route: route.abort())
 
-        for tr in page.query_selector_all("table tr"):
-            cells = [td.inner_text().strip() for td in tr.query_selector_all("td")]
-            if len(cells) >= 2:
-                ticker = cells[0].upper()
-                if re.match(r"^[A-Z0-9-]{2,8}$", ticker) and not ticker.startswith("^"):
-                    try:
-                        price = float(cells[1].replace(",", ""))
-                        if price > 0:
-                            extracted.append((ticker, price))
-                    except ValueError:
-                        continue
+        for url in sources:
+            try:
+                page.goto(url, wait_until="commit", timeout=45000)
+                page.wait_for_selector("table tr", timeout=20000)
+                for tr in page.query_selector_all("table tr"):
+                    cells = [td.inner_text().strip() for td in tr.query_selector_all("td")]
+                    if len(cells) >= 2:
+                        # Check cell 0 (MyStocks) or cell 1 (African Financials) for ticker
+                        for idx in (0, 1):
+                            if idx < len(cells):
+                                cand = cells[idx].upper()
+                                if re.match(r"^[A-Z0-9-]{2,8}$", cand) and cand not in ("KES", "NSE", "N/A") and not cand.startswith("^"):
+                                    for val in cells[idx + 1 :]:
+                                        try:
+                                            price = float(val.replace(",", "").replace("KES", "").strip())
+                                            if price > 0:
+                                                extracted.append((cand, price))
+                                                break
+                                        except ValueError:
+                                            continue
+                                    break
+                if len(extracted) >= 15:
+                    print(f"Loaded {len(extracted)} rows from {url}")
+                    break
+            except Exception as e:
+                print(f"Source {url} failed: {e}")
         browser.close()
 
     updated = 0
-    sample = []
     for ticker, price in extracted:
         if ticker not in id_map:
             res = httpx.post(
@@ -69,16 +88,13 @@ def main():
             httpx.post(
                 f"{SB_URL}/rest/v1/daily_prices?on_conflict=company_id",
                 headers={**HEADERS, "Prefer": "resolution=merge-duplicates,return=minimal"},
-                json={
-                    "company_id": cid,
-                    "current_price": price,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                },
+                json={"company_id": cid, "current_price": price, "updated_at": datetime.now(timezone.utc).isoformat()},
             )
             updated += 1
-            sample.append(f"{ticker}: {price}")
 
-    print(f"Successfully synced {updated} true NSE prices! Sample: {sample[:15]}")
+    print(f"Successfully synced {updated} true NSE prices!")
+    if updated == 0:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
