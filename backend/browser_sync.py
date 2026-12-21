@@ -26,8 +26,8 @@ def main():
     id_map = {r["ticker"].upper(): r["id"] for r in rows if isinstance(r, dict)}
 
     sources = [
-        "https://" + "live.mystocks.co.ke/m/pricelist",
-        "https://" + "https://africanfinancials.com",
+        "https://mystocks.co.ke" + "/m/pricelist",
+        "https://africanfinancials.com" + "/nairobi-securities-exchange-kenya-share-prices/",
     ]
 
     extracted = []
@@ -41,7 +41,6 @@ def main():
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         )
         page = context.new_page()
-        # Block heavy images/fonts/ads so the HTML table loads in <2 seconds
         page.route("**/*.{png,jpg,jpeg,gif,webp,css,woff,woff2}", lambda route: route.abort())
 
         for url in sources:
@@ -51,7 +50,6 @@ def main():
                 for tr in page.query_selector_all("table tr"):
                     cells = [td.inner_text().strip() for td in tr.query_selector_all("td")]
                     if len(cells) >= 2:
-                        # Check cell 0 (MyStocks) or cell 1 (African Financials) for ticker
                         for idx in (0, 1):
                             if idx < len(cells):
                                 cand = cells[idx].upper()
@@ -69,7 +67,7 @@ def main():
                     print(f"Loaded {len(extracted)} rows from {url}")
                     break
             except Exception as e:
-                print(f"Source {url} failed: {e}")
+                print(f"Source {url} failed (title={page.title()!r}): {e}")
         browser.close()
 
     updated = 0
@@ -98,4 +96,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
